@@ -406,11 +406,15 @@ export function ProductForm({
         : await createProduct(payload);
 
       if (!result.ok) {
-        setFormError(result.formErrors[0] ?? null);
+        /*
+         * Always said at the top. Several fields have nowhere of their own to
+         * show an error — the variant matrix above all — and a refused save
+         * that says nothing looks exactly like one that worked.
+         */
+        const reasons = [...result.formErrors, ...Object.values(result.fieldErrors)];
+        setFormError(`Not saved. ${reasons.join(' ') || 'Please try again.'}`);
         setFieldErrors(result.fieldErrors);
-        if (!result.formErrors[0] && Object.keys(result.fieldErrors).length === 0) {
-          setFormError('Could not save this product.');
-        }
+        toast.error('Product not saved');
         scrollMainToTop();
         return;
       }
