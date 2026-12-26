@@ -43,10 +43,10 @@ import type { MediaImageDto, MediaUrlContext } from '@StrikerStore/contract';
 export type PickedImage = MediaImageDto;
 
 /** What the uploader accepts. One list, so the file dialog and a drop agree. */
-const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
+export const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
 export type { MediaUrlContext };
 
-function thumbUrl(ctx: MediaUrlContext, r2Key: string, width = ADMIN_THUMB_2X): string | null {
+export function thumbUrl(ctx: MediaUrlContext, r2Key: string, width = ADMIN_THUMB_2X): string | null {
   if (!ctx.publicBaseUrl) return null;
   return buildMediaUrl(ctx.publicBaseUrl, ctx.transformsEnabled, r2Key, { w: width });
 }

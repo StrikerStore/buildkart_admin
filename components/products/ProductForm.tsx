@@ -51,6 +51,8 @@ import { InventorySection, PricingSection } from './PricingSection';
 import { MetafieldFieldset, type MetafieldDefinitionDto } from './MetafieldFieldset';
 import { OptionAxisEditor } from './OptionAxisEditor';
 import { VariantMatrixEditor } from './VariantMatrixEditor';
+import { ColourPhotosSection } from './ColourPhotosSection';
+import { inheritPhotos, photoAxisOf, withoutMissingPhotos, withPhoto } from './colour-photos';
 import { BulkBasisSelect } from './BulkBasisSelect';
 import { ProductSetupChecklist, SETUP_SECTIONS } from './ProductSetupChecklist';
 import { QuoteMaterialSection } from './QuoteMaterialSection';
@@ -218,6 +220,31 @@ export function ProductForm({
    */
   const [shelved, setShelved] = useState<Record<string, VariantDraft>>({});
 
+  /** The option photos belong to, once chosen by hand; until then it is worked out. */
+  const [chosenPhotoAxis, setChosenPhotoAxis] = useState<number | null | undefined>(undefined);
+  const axisNames = usableAxes(axes).map((a) => a.name);
+  const photoAxis =
+    chosenPhotoAxis === undefined ? photoAxisOf(axisNames, variants) : chosenPhotoAxis;
+
+  function changePhotoAxis(next: number | null) {
+    if (next === photoAxis) return;
+    if (
+      variants.some((v) => v.imageMediaId !== null) &&
+      !window.confirm('This clears the photos already chosen here. The images stay on the product. Continue?')
+    ) {
+      return;
+    }
+    setChosenPhotoAxis(next);
+    setVariants((current) => current.map((v) => ({ ...v, imageMediaId: null })));
+  }
+
+  function changeImages(next: PickedImage[]) {
+    setImages(next);
+    const ids = new Set(next.map((image) => image.id));
+    setVariants((current) => withoutMissingPhotos(current, ids));
+    setShelved((current) => indexByKey(withoutMissingPhotos(Object.values(current), ids)));
+  }
+
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [isSaving, startSaving] = useTransition();
@@ -233,7 +260,14 @@ export function ProductForm({
     setAxes(nextAxes);
     const existing = { ...shelved, ...indexByKey(variants) };
     const { variants: expanded, orphaned } = expandMatrix(nextAxes, existing);
-    setVariants(expanded);
+    // An option added or taken away renumbers the rest, so the choice is worked
+    // out afresh; otherwise a new size takes the photo its colour already has.
+    if (usableAxes(nextAxes).length !== axisNames.length) {
+      setChosenPhotoAxis(undefined);
+      setVariants(expanded);
+    } else {
+      setVariants(photoAxis === null ? expanded : inheritPhotos(expanded, photoAxis, variants));
+    }
     setShelved((current) => ({ ...current, ...indexByKey(orphaned) }));
   }
 
@@ -261,6 +295,8 @@ export function ProductForm({
         id: first?.id,
         matrixKey: '',
         optionValues: [],
+        // One colour's photo is not the photo of a product without colours.
+        imageMediaId: null,
       }),
     ]);
   }
@@ -496,7 +532,6 @@ export function ProductForm({
     index === 0 && !hasVariants
       ? updateSingleVariant(changes)
       : setVariants((current) => current.map((v, i) => (i === index ? { ...v, ...changes } : v)));
-  const axisNames = usableAxes(axes).map((a) => a.name);
   const single = variants[0] ?? emptyVariantDraft();
   const shelvedCount = Object.keys(shelved).length;
 
@@ -663,7 +698,7 @@ export function ProductForm({
               className="bg-card flex scroll-mt-4 flex-col gap-3 rounded-lg border p-4 shadow-[var(--shadow-card)]"
             >
               <h2 className="font-semibold">Images</h2>
-              <ProductImages value={images} onChange={setImages} ctx={mediaCtx} />
+              <ProductImages value={images} onChange={changeImages} ctx={mediaCtx} />
             </section>
 
             <section
@@ -699,6 +734,27 @@ export function ProductForm({
 
                   {variants.length > 0 && axisNames.length > 0 && (
                     <>
+                      <ColourPhotosSection
+                        axisNames={axisNames}
+                        axis={photoAxis}
+                        onAxisChange={changePhotoAxis}
+                        variants={variants}
+                        images={images}
+                        ctx={mediaCtx}
+                        onPick={(value, mediaId) =>
+                          photoAxis !== null &&
+                          setVariants((current) => withPhoto(current, photoAxis, value, mediaId))
+                        }
+                        onUploaded={(value, image) => {
+                          setImages((current) =>
+                            current.some((i) => i.id === image.id) ? current : [...current, image],
+                          );
+                          if (photoAxis !== null) {
+                            setVariants((current) => withPhoto(current, photoAxis, value, image.id));
+                          }
+                        }}
+                      />
+
                       <div className="flex justify-end">
                         <Button type="button" variant="outline" size="sm" onClick={fillSkus}>
                           Generate SKUs
