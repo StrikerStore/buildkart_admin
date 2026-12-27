@@ -52,7 +52,13 @@ import { MetafieldFieldset, type MetafieldDefinitionDto } from './MetafieldField
 import { OptionAxisEditor } from './OptionAxisEditor';
 import { VariantMatrixEditor } from './VariantMatrixEditor';
 import { ColourPhotosSection } from './ColourPhotosSection';
-import { inheritPhotos, photoAxisOf, withoutMissingPhotos, withPhoto } from './colour-photos';
+import {
+  inheritPhotos,
+  keepsPhotos,
+  photoAxesOf,
+  withoutMissingPhotos,
+  withPhoto,
+} from './colour-photos';
 import { BulkBasisSelect } from './BulkBasisSelect';
 import { ProductSetupChecklist, SETUP_SECTIONS } from './ProductSetupChecklist';
 import { QuoteMaterialSection } from './QuoteMaterialSection';
@@ -220,21 +226,32 @@ export function ProductForm({
    */
   const [shelved, setShelved] = useState<Record<string, VariantDraft>>({});
 
-  /** The option photos belong to, once chosen by hand; until then it is worked out. */
-  const [chosenPhotoAxis, setChosenPhotoAxis] = useState<number | null | undefined>(undefined);
+  /** The options photos depend on, once touched by hand; until then worked out. */
+  const [chosenPhotoAxes, setChosenPhotoAxes] = useState<number[] | null>(null);
   const axisNames = usableAxes(axes).map((a) => a.name);
-  const photoAxis =
-    chosenPhotoAxis === undefined ? photoAxisOf(axisNames, variants) : chosenPhotoAxis;
+  const photoAxes = chosenPhotoAxes ?? photoAxesOf(axisNames, variants);
 
-  function changePhotoAxis(next: number | null) {
-    if (next === photoAxis) return;
+  function setPhoto(key: string, mediaId: string | null) {
+    // Held from here on: photos changed one by one could otherwise look, halfway
+    // through, like they belong to a different option.
+    setChosenPhotoAxes(photoAxes);
+    setVariants((current) => withPhoto(current, photoAxes, key, mediaId));
+  }
+
+  function changePhotoAxes(next: number[]) {
+    if (next.join() === photoAxes.join()) return;
+    // From colour to size and colour, each pair starts with its colour's photo.
+    if (keepsPhotos(photoAxes, next)) {
+      setChosenPhotoAxes(next);
+      return;
+    }
     if (
       variants.some((v) => v.imageMediaId !== null) &&
       !window.confirm('This clears the photos already chosen here. The images stay on the product. Continue?')
     ) {
       return;
     }
-    setChosenPhotoAxis(next);
+    setChosenPhotoAxes(next);
     setVariants((current) => current.map((v) => ({ ...v, imageMediaId: null })));
   }
 
@@ -263,10 +280,10 @@ export function ProductForm({
     // An option added or taken away renumbers the rest, so the choice is worked
     // out afresh; otherwise a new size takes the photo its colour already has.
     if (usableAxes(nextAxes).length !== axisNames.length) {
-      setChosenPhotoAxis(undefined);
+      setChosenPhotoAxes(null);
       setVariants(expanded);
     } else {
-      setVariants(photoAxis === null ? expanded : inheritPhotos(expanded, photoAxis, variants));
+      setVariants(inheritPhotos(expanded, photoAxes, variants));
     }
     setShelved((current) => ({ ...current, ...indexByKey(orphaned) }));
   }
@@ -736,22 +753,17 @@ export function ProductForm({
                     <>
                       <ColourPhotosSection
                         axisNames={axisNames}
-                        axis={photoAxis}
-                        onAxisChange={changePhotoAxis}
+                        axes={photoAxes}
+                        onAxesChange={changePhotoAxes}
                         variants={variants}
                         images={images}
                         ctx={mediaCtx}
-                        onPick={(value, mediaId) =>
-                          photoAxis !== null &&
-                          setVariants((current) => withPhoto(current, photoAxis, value, mediaId))
-                        }
-                        onUploaded={(value, image) => {
+                        onPick={setPhoto}
+                        onUploaded={(key, image) => {
                           setImages((current) =>
                             current.some((i) => i.id === image.id) ? current : [...current, image],
                           );
-                          if (photoAxis !== null) {
-                            setVariants((current) => withPhoto(current, photoAxis, value, image.id));
-                          }
+                          setPhoto(key, image.id);
                         }}
                       />
 

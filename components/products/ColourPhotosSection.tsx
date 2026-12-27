@@ -27,20 +27,21 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
-import { photoOf } from './colour-photos';
+import { photoAxesChoices, photoKey, photoLabel, photoOf } from './colour-photos';
 
 const NONE = 'none';
 
 /**
- * The main photo for each colour, set once and used by every size of it.
+ * The main photo for each value of one option, or for each combination.
  *
- * The website moves to this photo when a shopper picks the colour. It is always
- * one of the product's own images, so an upload here joins them.
+ * Set for a colour, it is used by every size of it; set for size and colour, by
+ * that pair alone. The website moves to it when a shopper picks them. It is
+ * always one of the product's own images, so an upload here joins them.
  */
 export function ColourPhotosSection({
   axisNames,
-  axis,
-  onAxisChange,
+  axes,
+  onAxesChange,
   variants,
   images,
   ctx,
@@ -48,55 +49,57 @@ export function ColourPhotosSection({
   onUploaded,
 }: {
   axisNames: string[];
-  /** Index of the option the photos belong to; null for none. */
-  axis: number | null;
-  onAxisChange: (axis: number | null) => void;
+  /** Indexes of the options the photos depend on; empty for none. */
+  axes: number[];
+  onAxesChange: (axes: number[]) => void;
   variants: VariantDraft[];
   images: PickedImage[];
   ctx: MediaUrlContext;
-  onPick: (value: string, mediaId: string | null) => void;
-  /** A new image, to add to the product and give to this value. */
-  onUploaded: (value: string, image: PickedImage) => void;
+  onPick: (key: string, mediaId: string | null) => void;
+  /** A new image, to add to the product and give to this group. */
+  onUploaded: (key: string, image: PickedImage) => void;
 }) {
   const [picking, setPicking] = useState<string | null>(null);
-  const values =
-    axis === null
-      ? []
-      : [...new Set(variants.map((v) => v.optionValues[axis]).filter((v) => v !== undefined))];
+  const keys = axes.length === 0 ? [] : [...new Set(variants.map((v) => photoKey(v, axes)))];
+  const choices = photoAxesChoices(axisNames, variants).map((c) => c.join());
+  // An option cut down to one value leaves the list, but not while it is chosen.
+  if (axes.length > 0 && !choices.includes(axes.join())) choices.push(axes.join());
+  const nameOf = (choice: number[]) => choice.map((axis) => axisNames[axis]).join(' + ');
 
   return (
     <div className="flex flex-col gap-3 rounded-md border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Label htmlFor="photoAxis">Photo for each</Label>
         <Select
-          value={axis === null ? NONE : String(axis)}
-          onValueChange={(next) => onAxisChange(next === NONE ? null : Number(next))}
+          value={axes.length === 0 ? NONE : axes.join()}
+          onValueChange={(next) => onAxesChange(next === NONE ? [] : next.split(',').map(Number))}
         >
-          <SelectTrigger id="photoAxis" className="w-[180px]">
+          <SelectTrigger id="photoAxis" className="w-[240px] max-w-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={NONE}>None</SelectItem>
-            {axisNames.map((name, index) => (
-              <SelectItem key={index} value={String(index)}>
-                {name}
+            {choices.map((choice) => (
+              <SelectItem key={choice} value={choice}>
+                {nameOf(choice.split(',').map(Number))}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
       </div>
 
-      {axis !== null && (
+      {axes.length > 0 && (
         <>
-          <ul className="flex flex-col gap-2">
-            {values.map((value) => {
-              const mediaId = photoOf(variants, axis, value);
+          <ul className="flex max-h-[420px] flex-col gap-2 overflow-y-auto">
+            {keys.map((key) => {
+              const value = photoLabel(key);
+              const mediaId = photoOf(variants, axes, key);
               const image = images.find((i) => i.id === mediaId) ?? null;
               return (
-                <li key={value} className="flex items-center gap-3">
+                <li key={key} className="flex items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => setPicking(value)}
+                    onClick={() => setPicking(key)}
                     aria-label={`${image ? 'Change' : 'Add'} photo for ${value}`}
                     className={cn(
                       'size-12 shrink-0 overflow-hidden rounded-md border',
@@ -106,7 +109,7 @@ export function ColourPhotosSection({
                     {image ? <Thumb image={image} ctx={ctx} /> : <PlusIcon className="size-4" />}
                   </button>
                   <span className="min-w-0 flex-1 truncate font-medium">{value}</span>
-                  <Button type="button" variant="outline" size="sm" onClick={() => setPicking(value)}>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setPicking(key)}>
                     {image ? 'Change' : 'Add photo'}
                   </Button>
                   {image && (
@@ -115,7 +118,7 @@ export function ColourPhotosSection({
                       variant="ghost"
                       size="sm"
                       aria-label={`Remove photo for ${value}`}
-                      onClick={() => onPick(value, null)}
+                      onClick={() => onPick(key, null)}
                     >
                       Remove
                     </Button>
@@ -125,17 +128,19 @@ export function ColourPhotosSection({
             })}
           </ul>
           <p className="text-muted-foreground text-xs">
-            The website shows this photo when a customer picks the {axisNames[axis]?.toLowerCase()}.
-            It applies to every variant with it. Without one, the product’s main photo shows.
+            {axes.length === 1
+              ? `The website shows this photo when a customer picks the ${nameOf(axes).toLowerCase()}. It applies to every variant with it.`
+              : 'The website shows this photo when a customer picks this exact combination.'}{' '}
+            Without one, the product’s main photo shows.
           </p>
         </>
       )}
 
-      {picking !== null && axis !== null && (
+      {picking !== null && axes.length > 0 && (
         <PhotoDialog
           key={picking}
-          value={picking}
-          selectedId={photoOf(variants, axis, picking)}
+          value={photoLabel(picking)}
+          selectedId={photoOf(variants, axes, picking)}
           images={images}
           ctx={ctx}
           onClose={() => setPicking(null)}

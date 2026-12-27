@@ -1,78 +1,124 @@
 import type { VariantDraft } from '@StrikerStore/contract';
 
 /**
- * One photo per colour, stored on every variant of that colour.
+ * Photos for a product's options, stored on the variants themselves.
  *
- * The option that holds the colour can be in any position: first on paint,
- * second on wire. `axis` below is its index, matching `optionValues`.
+ * A photo belongs to one value of one option (Red, whatever the size) or to a
+ * combination (1 sq mm in Red). `axes` below lists the options it depends on,
+ * as indexes into `optionValues`, in order; empty means no option photos.
  */
 const COLOUR_NAME = /colou?r|shade|रंग/i;
 
-/** The photo a value has: the first of its variants to carry one. */
+const SEPARATOR = '\u001F';
+
+/** Which photo group a variant is in, for the options the photos depend on. */
+export function photoKey(variant: VariantDraft, axes: readonly number[]): string {
+  return axes.map((axis) => variant.optionValues[axis] ?? '').join(SEPARATOR);
+}
+
+/** A group's name on screen: "Red", or "1 sq mm / Red". */
+export function photoLabel(key: string): string {
+  return key.split(SEPARATOR).join(' / ');
+}
+
+/** The photo a group has: the first of its variants to carry one. */
 export function photoOf(
   variants: readonly VariantDraft[],
-  axis: number,
-  value: string,
+  axes: readonly number[],
+  key: string,
 ): string | null {
   return (
-    variants.find((v) => v.optionValues[axis] === value && v.imageMediaId !== null)?.imageMediaId ??
-    null
+    variants.find((v) => v.imageMediaId !== null && photoKey(v, axes) === key)?.imageMediaId ?? null
   );
 }
 
-/** Whether every value on this option has one photo, or none, across its variants. */
-function photosFollow(variants: readonly VariantDraft[], axis: number): boolean {
+/** Whether every group has one photo, or none, across its variants. */
+function photosFollow(variants: readonly VariantDraft[], axes: readonly number[]): boolean {
   const seen = new Map<string, string | null>();
   for (const variant of variants) {
-    const value = variant.optionValues[axis] ?? '';
-    if (!seen.has(value)) seen.set(value, variant.imageMediaId);
-    else if (seen.get(value) !== variant.imageMediaId) return false;
+    const key = photoKey(variant, axes);
+    if (!seen.has(key)) seen.set(key, variant.imageMediaId);
+    else if (seen.get(key) !== variant.imageMediaId) return false;
   }
   return true;
 }
 
+/** Every way to pick from these options, single ones first, then pairs and up. */
+function combinations(axes: readonly number[]): number[][] {
+  const all = axes.reduce<number[][]>(
+    (sets, axis) => [...sets, ...sets.map((set) => [...set, axis])],
+    [[]],
+  );
+  return all.filter((set) => set.length > 0).sort((a, b) => a.length - b.length);
+}
+
 /**
- * Which option the photos belong to: the one the stored photos already follow,
- * otherwise the one named like a colour, otherwise none.
+ * What photos can be set for: each option, then each combination. An option
+ * with a single value is left out of the combinations, where it changes nothing.
  */
-export function photoAxisOf(
+export function photoAxesChoices(
   axisNames: readonly string[],
   variants: readonly VariantDraft[],
-): number | null {
-  const named = axisNames.findIndex((name) => COLOUR_NAME.test(name));
-  if (variants.some((v) => v.imageMediaId !== null)) {
-    if (named !== -1 && photosFollow(variants, named)) return named;
-    const followed = axisNames.findIndex((_, axis) => photosFollow(variants, axis));
-    if (followed !== -1) return followed;
-  }
-  return named === -1 ? null : named;
-}
-
-/** Gives one value's photo to all of its variants. Null takes it away. */
-export function withPhoto(
-  variants: readonly VariantDraft[],
-  axis: number,
-  value: string,
-  mediaId: string | null,
-): VariantDraft[] {
-  return variants.map((v) => (v.optionValues[axis] === value ? { ...v, imageMediaId: mediaId } : v));
+): number[][] {
+  const every = axisNames.map((_, axis) => axis);
+  const varied = every.filter((axis) => new Set(variants.map((v) => v.optionValues[axis])).size > 1);
+  return [
+    ...every.map((axis) => [axis]),
+    ...combinations(varied).filter((set) => set.length > 1),
+  ];
 }
 
 /**
- * After the options change, gives each row its colour's photo: a size added
- * later must not arrive without one. What the form showed before wins over what
- * a restored row remembers.
+ * Which options the photos depend on: the fewest that explain the stored
+ * photos, a colour before any other, otherwise the option named like a colour,
+ * otherwise none.
+ */
+export function photoAxesOf(
+  axisNames: readonly string[],
+  variants: readonly VariantDraft[],
+): number[] {
+  const named = axisNames.findIndex((name) => COLOUR_NAME.test(name));
+  const colour = named === -1 ? [] : [named];
+  if (variants.some((v) => v.imageMediaId !== null)) {
+    if (named !== -1 && photosFollow(variants, colour)) return colour;
+    const followed = photoAxesChoices(axisNames, variants).find((axes) =>
+      photosFollow(variants, axes),
+    );
+    if (followed) return followed;
+  }
+  return colour;
+}
+
+/** Whether moving to `next` keeps every photo: it splits the groups, never merges them. */
+export function keepsPhotos(axes: readonly number[], next: readonly number[]): boolean {
+  return axes.length > 0 && axes.every((axis) => next.includes(axis));
+}
+
+/** Gives one group's photo to all of its variants. Null takes it away. */
+export function withPhoto(
+  variants: readonly VariantDraft[],
+  axes: readonly number[],
+  key: string,
+  mediaId: string | null,
+): VariantDraft[] {
+  return variants.map((v) => (photoKey(v, axes) === key ? { ...v, imageMediaId: mediaId } : v));
+}
+
+/**
+ * After the options change, gives each row its group's photo: a size added
+ * later must not arrive without its colour's. What the form showed before wins
+ * over what a restored row remembers.
  */
 export function inheritPhotos(
   next: readonly VariantDraft[],
-  axis: number,
+  axes: readonly number[],
   previous: readonly VariantDraft[],
 ): VariantDraft[] {
+  if (axes.length === 0) return [...next];
+  const known = new Set(previous.map((v) => photoKey(v, axes)));
   return next.map((variant) => {
-    const value = variant.optionValues[axis];
-    if (value === undefined) return variant;
-    const known = previous.some((v) => v.optionValues[axis] === value);
-    return { ...variant, imageMediaId: photoOf(known ? previous : next, axis, value) };
+    const key = photoKey(variant, axes);
+    return { ...variant, imageMediaId: photoOf(known.has(key) ? previous : next, axes, key) };
   });
 }
 
